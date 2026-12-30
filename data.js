@@ -56,6 +56,7 @@ window.BP_DATA = {
     pouch:  { one: 'pouch', many: 'pouches', family: 'count' },
     packet: { one: 'packet', many: 'packets', family: 'count' },
     bar:    { one: 'bar', many: 'bars', family: 'count' },
+    bottle: { one: 'bottle', many: 'bottles', family: 'count' },
     each:   { one: 'item', many: 'items', family: 'count' }
   },
 
@@ -85,6 +86,7 @@ window.BP_DATA = {
     { label: 'Case of 24 bottles', qty: 405.6, unit: 'floz' }
   ],
 
+
   FOOD_SUGGESTIONS: [
     'Peas', 'Green beans', 'Corn', 'Carrots', 'Tomatoes', 'Peaches', 'Pears',
     'Rice', 'Oats', 'Flour', 'Pasta', 'Beans', 'Lentils', 'Peanut butter',
@@ -92,6 +94,37 @@ window.BP_DATA = {
     'Raisins', 'Honey', 'Oil', 'Salt', 'Sugar', 'Powdered milk', 'Coffee'
   ],
   WATER_SUGGESTIONS: ['Drinking water', 'Bottled water'],
+
+  /* Other drinks (juice, coffee, tea, sports drinks ...). They use volume
+     units and are tracked apart from drinking water. */
+  DRINK_UNITS: ['floz', 'cup', 'pint', 'quart', 'gallon', 'l', 'ml'],
+  DRINK_PRESETS: [
+    { label: '12 fl oz can', qty: 12, unit: 'floz' },
+    { label: '16.9 fl oz bottle', qty: 16.9, unit: 'floz' },
+    { label: '1 quart', qty: 1, unit: 'quart' },
+    { label: '1/2 gal carton', qty: 0.5, unit: 'gallon' },
+    { label: '1 L bottle', qty: 1, unit: 'l' },
+    { label: '2 L bottle', qty: 2, unit: 'l' }
+  ],
+  DRINK_SUGGESTIONS: ['Juice', 'Coffee', 'Tea', 'Sports drink', 'Electrolyte drink', 'Soda', 'Shelf-stable milk', 'Coconut water', 'Lemonade'],
+
+  /* Other supplies: herbs, spices, dry mixes and condiments. They use weight,
+     volume or count units and are tracked apart from the food total. */
+  OTHER_UNITS: [
+    { label: 'Weight', units: ['oz', 'lb', 'g', 'kg'] },
+    { label: 'Volume', units: ['floz', 'cup', 'pint', 'quart', 'gallon', 'l', 'ml'] },
+    { label: 'Count', units: ['jar', 'bottle', 'packet', 'pouch', 'box', 'can', 'each'] }
+  ],
+  OTHER_PRESETS: [
+    { label: '1 oz', qty: 1, unit: 'oz' },
+    { label: '2 oz spice jar', qty: 2, unit: 'oz' },
+    { label: '4 oz jar', qty: 4, unit: 'oz' },
+    { label: '1 lb bag', qty: 1, unit: 'lb' },
+    { label: '1 packet', qty: 1, unit: 'packet' },
+    { label: '1 bottle', qty: 1, unit: 'bottle' },
+    { label: '12 fl oz bottle', qty: 12, unit: 'floz' }
+  ],
+  OTHER_SUGGESTIONS: ['Salt', 'Pepper', 'Garlic powder', 'Onion powder', 'Paprika', 'Cumin', 'Chili powder', 'Cinnamon', 'Oregano', 'Basil', 'Bay leaves', 'Curry powder', 'Bouillon cubes', 'Taco seasoning', 'Gravy mix', 'Soup mix', 'Pancake mix', 'Baking powder', 'Yeast', 'Ketchup', 'Mustard', 'Mayonnaise', 'Soy sauce', 'Hot sauce', 'Vinegar', 'BBQ sauce', 'Salad dressing', 'Syrup'],
 
   LISTS: {
     firstaid: {

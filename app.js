@@ -3,7 +3,20 @@
   'use strict';
 
   const D = window.BP_DATA;
-  const STORAGE_KEY = 'beprepared.v1';
+  const STORAGE_KEY = 'beprepared.v1'; // Keep this key the same, so saved data is never lost.
+  /* Supply kinds. Water and drinks use volume units. Food and other use weight,
+     volume or count units. */
+  const KINDS = {
+    water: { one: 'Water', many: 'Water', add: 'Add water', placeholder: 'e.g. Drinking water', unit: 'gallon' },
+    drink: { one: 'Drink', many: 'Drinks', add: 'Add drink', placeholder: 'e.g. Juice', unit: 'floz' },
+    food: { one: 'Food', many: 'Food', add: 'Add food', placeholder: 'e.g. Peas', unit: 'oz' },
+    other: { one: 'Other', many: 'Other', add: 'Add other', placeholder: 'e.g. Taco seasoning', unit: 'oz' }
+  };
+  const KIND_ORDER = ['water', 'drink', 'food', 'other'];
+  const PRESET_KEY = { water: 'WATER_PRESETS', drink: 'DRINK_PRESETS', food: 'FOOD_PRESETS', other: 'OTHER_PRESETS' };
+  const SUGGEST_KEY = { water: 'WATER_SUGGESTIONS', drink: 'DRINK_SUGGESTIONS', food: 'FOOD_SUGGESTIONS', other: 'OTHER_SUGGESTIONS' };
+  function presetsFor(kind) { return D[PRESET_KEY[kind]] || D.FOOD_PRESETS; }
+  function suggestionsFor(kind) { return D[SUGGEST_KEY[kind]] || D.FOOD_SUGGESTIONS; }
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -38,28 +51,89 @@
     const out = {};
     Object.keys(base).forEach((k) => {
       const s = (saved && saved[k]) || {};
-      out[k] = {
-        checks: s.checks && typeof s.checks === 'object' ? s.checks : {},
-        custom: Array.isArray(s.custom) ? s.custom : []
-      };
+      const checks = {};
+      if (s.checks && typeof s.checks === 'object') {
+        Object.keys(s.checks).forEach((id) => {
+          const v = s.checks[id];
+          if (v === true) checks[id] = true;
+          else if (typeof v === 'number' && isFinite(v) && v > 0) checks[id] = Math.min(9999, Math.floor(v));
+        });
+      }
+      const custom = Array.isArray(s.custom)
+        ? s.custom.filter((c) => c && typeof c === 'object' && String(c.name || '').trim())
+            .map((c) => ({ id: String(c.id || ('c_' + uid())), name: String(c.name).trim().slice(0, 120) }))
+        : [];
+      out[k] = { checks, custom };
     });
     return out;
+  }
+
+  function sanitizeInventory(arr) {
+    const out = [];
+    let skipped = 0;
+    if (!Array.isArray(arr)) return { out, skipped };
+    const seen = {};
+    arr.forEach((it) => {
+      if (!it || typeof it !== 'object') { skipped++; return; }
+      const name = String(it.name == null ? '' : it.name).trim().replace(/\s+/g, ' ').slice(0, 80);
+      const kind = String(it.kind || '');
+      const unit = String(it.unit || '');
+      const qty = Number(it.qty);
+      if (!name || !KINDS[kind] || !D.UNITS[unit] || !isFinite(qty) || qty < 0 || allowedUnits(kind).indexOf(unit) === -1) {
+        skipped++;
+        return;
+      }
+      let id = String(it.id || '');
+      if (!id || seen[id]) id = uid();
+      seen[id] = true;
+      const lastNum = Number(it.lastQty);
+      const rec = {
+        id, name, kind, qty: round2(qty), unit,
+        lastQty: isFinite(lastNum) && lastNum > 0 ? round2(lastNum) : (qty > 0 ? round2(qty) : 1)
+      };
+      if (isFinite(Number(it.addedAt))) rec.addedAt = Number(it.addedAt);
+      out.push(rec);
+    });
+    return { out, skipped };
+  }
+
+  /* Builds a safe state from saved or imported data. Old fields are kept and
+     missing parts get their default values. */
+  function sanitizeState(parsed) {
+    const base = defaultState();
+    const p = parsed && typeof parsed === 'object' ? parsed : {};
+    const inv = sanitizeInventory(p.inventory);
+    let family = base.family;
+    if (Array.isArray(p.family) && p.family.length) {
+      const fam = p.family.filter((x) => x && typeof x === 'object').map((x) => {
+        const ageNum = x.age === null || x.age === undefined || x.age === '' ? NaN : Number(x.age);
+        return {
+          id: String(x.id || uid()),
+          name: String(x.name || '').trim().slice(0, 40) || 'Person',
+          age: isFinite(ageNum) && ageNum >= 0 && ageNum <= 120 ? ageNum : null
+        };
+      });
+      if (fam.length) family = fam;
+    }
+    const tf = (v, fallback) => (D.TIMEFRAMES.some((t) => t.id === v) ? v : fallback);
+    return {
+      state: {
+        ...base,
+        family,
+        inventory: inv.out,
+        lists: mergeLists(base.lists, p.lists),
+        homeTarget: tf(p.homeTarget, base.homeTarget),
+        planTarget: tf(p.planTarget, base.planTarget)
+      },
+      skipped: inv.skipped
+    };
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
-      const parsed = JSON.parse(raw);
-      const base = defaultState();
-      return {
-        ...base,
-        family: Array.isArray(parsed.family) && parsed.family.length ? parsed.family : base.family,
-        inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
-        lists: mergeLists(base.lists, parsed.lists),
-        homeTarget: parsed.homeTarget || base.homeTarget,
-        planTarget: parsed.planTarget || base.planTarget
-      };
+      return sanitizeState(JSON.parse(raw)).state;
     } catch (e) {
       return defaultState();
     }
@@ -240,8 +314,10 @@
 
   function allowedUnits(kind) {
     if (kind === 'water') return D.WATER_UNITS.slice();
+    if (kind === 'drink') return D.DRINK_UNITS.slice();
+    const groups = kind === 'other' ? D.OTHER_UNITS : D.FOOD_UNITS;
     const out = [];
-    D.FOOD_UNITS.forEach((g) => g.units.forEach((u) => out.push(u)));
+    groups.forEach((g) => g.units.forEach((u) => out.push(u)));
     return out;
   }
 
@@ -374,6 +450,18 @@
       '<p class="hint">1 adult-size share = 1 gallon of water and 2 lb of food per day.</p>' +
     '</section>';
 
+    /* Backup: export and import */
+    html += '<section class="card">' +
+      '<div class="card-head"><h3>Backup</h3></div>' +
+      '<p class="muted small">Export saves your family, supplies and checklists to a file. Import loads that file back on this phone or a new phone.</p>' +
+      '<div class="quick-actions backup-actions">' +
+        '<button type="button" class="btn ghost" data-action="exportData">Export data</button>' +
+        '<button type="button" class="btn ghost" data-action="importData">Import data</button>' +
+      '</div>' +
+      '<input type="file" id="importFile" accept="application/json,.json" hidden>' +
+      '<p class="hint">Keep the exported file safe. Import replaces the data on this phone.</p>' +
+    '</section>';
+
     html += '<p class="foot-note">Your data stays on this phone only. BePREPared works offline.</p>';
     return html;
   }
@@ -387,15 +475,24 @@
 
     let html = '';
 
+    const drinkSum = summarizeEntries(state.inventory.filter((e) => e.kind === 'drink'));
+    const otherSum = summarizeEntries(state.inventory.filter((e) => e.kind === 'other'));
+    const otherParts = [];
+    if (otherSum.weightOz > 0) otherParts.push(fmtWeight(otherSum.weightOz));
+    if (otherSum.volumeFloz > 0) otherParts.push(fmtVolume(otherSum.volumeFloz));
+    if (otherSum.count > 0) otherParts.push(fmtCount(otherSum.count, otherSum.countUnits));
+
     html += '<section class="card supply-summary">' +
       '<div><span class="eyebrow">Water on hand</span><b>' + fmt(t.waterGal, 2) + ' gal</b><small>' + fmt(t.waterFloz, 0) + ' fl oz</small></div>' +
+      '<div><span class="eyebrow">Drinks on hand</span><b>' + fmt(drinkSum.volumeFloz / 128, 2) + ' gal</b><small>' + fmt(drinkSum.volumeFloz, 0) + ' fl oz</small></div>' +
       '<div><span class="eyebrow">Food on hand</span><b>' + fmt(t.foodLb, 1) + ' lb</b><small>' + fmt(t.foodOz, 0) + ' oz</small></div>' +
+      '<div><span class="eyebrow">Other on hand</span><b>' + esc(otherParts[0] || '0') + '</b><small>' + esc(otherParts.length > 1 ? otherParts.slice(1).join(' · ') : (otherParts.length ? 'on hand' : 'none yet')) + '</small></div>' +
     '</section>';
 
     html += '<div class="toolbar">' +
-      '<div class="seg small" role="group" aria-label="Filter supplies">' +
-        ['all', 'food', 'water'].map((v) => '<button type="button" class="' + (filter === v ? 'on' : '') + '" data-action="foodFilter" data-value="' + v + '">' +
-          (v === 'all' ? 'All' : v === 'food' ? 'Food' : 'Water') + '</button>').join('') +
+      '<div class="filter-chips" role="group" aria-label="Filter supplies">' +
+        ['all'].concat(KIND_ORDER).map((v) => '<button type="button" class="chip' + (filter === v ? ' on' : '') + '" data-action="foodFilter" data-value="' + v + '">' +
+          (v === 'all' ? 'All' : KINDS[v].many) + '</button>').join('') +
       '</div>' +
       '<button type="button" class="btn primary add-btn" data-action="openAdd">' + ICON.plus + ' Add</button>' +
     '</div>';
@@ -421,7 +518,7 @@
         '<p><b>' + (state.inventory.length ? 'No items in this view.' : 'No supplies yet.') + '</b></p>' +
         '<p class="muted small">' + (state.inventory.length
           ? 'Switch the filter to see your other items.'
-          : 'Tap Add to enter water and food. Items with the same name are added together automatically.') + '</p>' +
+          : 'Tap Add to enter water, drinks, food and other supplies. Items with the same name are added together automatically.') + '</p>' +
       '</div>';
     } else {
       html += '<p class="inline-note">Tap − when you use one. When an item reaches 0, it is marked to restock. Tap the pencil to change the exact amount.</p>';
@@ -430,7 +527,7 @@
         return '<article class="card item-group' + (hasRestock ? ' has-restock' : '') + '">' +
           '<header class="ig-head">' +
             '<div>' +
-              '<h3>' + esc(g.name) + ' <span class="pill ' + g.kind + '">' + (g.kind === 'water' ? 'Water' : 'Food') + '</span></h3>' +
+              '<h3>' + esc(g.name) + ' <span class="pill ' + g.kind + '">' + (KINDS[g.kind] || KINDS.food).one + '</span></h3>' +
               '<p class="ig-total">Total: ' + summarizeGroup(g.entries) + '</p>' +
             '</div>' +
             (hasRestock ? '<span class="badge danger">Restock</span>' : '') +
@@ -642,9 +739,9 @@
   /* ------------------------------------------------------------------ sheet */
 
   function openItemSheet(s) {
-    const kind = s.kind === 'water' ? 'water' : 'food';
+    const kind = KINDS[s.kind] ? s.kind : 'food';
     let unit = s.unit;
-    if (allowedUnits(kind).indexOf(unit) === -1) unit = kind === 'water' ? 'gallon' : 'oz';
+    if (allowedUnits(kind).indexOf(unit) === -1) unit = KINDS[kind].unit;
     ui.sheet = {
       mode: 'item',
       editId: s.editId || null,
@@ -696,30 +793,38 @@
       else if (u === 'each') label = 'item';
       return '<option value="' + u + '"' + (u === selected ? ' selected' : '') + '>' + label + '</option>';
     };
-    if (kind === 'water') {
-      return '<optgroup label="Volume">' + D.WATER_UNITS.map(opt).join('') + '</optgroup>';
+    if (kind === 'water' || kind === 'drink') {
+      const units = kind === 'drink' ? D.DRINK_UNITS : D.WATER_UNITS;
+      return '<optgroup label="Volume">' + units.map(opt).join('') + '</optgroup>';
     }
-    return D.FOOD_UNITS.map((g) => '<optgroup label="' + g.label + '">' + g.units.map(opt).join('') + '</optgroup>').join('');
+    const groups = kind === 'other' ? D.OTHER_UNITS : D.FOOD_UNITS;
+    return groups.map((g) => '<optgroup label="' + g.label + '">' + g.units.map(opt).join('') + '</optgroup>').join('');
   }
 
   function sheetItem(s) {
     const isEdit = !!s.editId;
-    const kind = s.kind === 'water' ? 'water' : 'food';
-    const presets = kind === 'water' ? D.WATER_PRESETS : D.FOOD_PRESETS;
-    const base = kind === 'water' ? D.WATER_SUGGESTIONS : D.FOOD_SUGGESTIONS;
+    const kind = KINDS[s.kind] ? s.kind : 'food';
+    const presets = presetsFor(kind);
+    const base = suggestionsFor(kind);
     const existing = state.inventory.filter((e) => e.kind === kind && e.id !== s.editId).map((e) => e.name);
     const names = Array.from(new Set(existing.concat(base)));
+    const hint = kind === 'water'
+      ? 'Use fl oz or gallons so it counts toward your water total. 1 gallon = 128 fl oz.'
+      : kind === 'drink'
+      ? 'Drinks are tracked on their own. They do not count toward your water goal. Use fl oz, cups or gallons.'
+      : kind === 'other'
+      ? 'Use this for herbs, spices, dry mixes and condiments. Use oz, packets or bottles. These items do not count toward your food total.'
+      : 'Use oz, lb or quarts so it counts toward your food total. Count units like cans are tracked on the item but do not add to the lb total.';
 
     return '<div class="sheet-backdrop" data-action="backdrop">' +
       '<form class="sheet" id="itemForm" novalidate>' +
         '<div class="sheet-grab"></div>' +
-        '<h2>' + (isEdit ? 'Edit item' : (kind === 'water' ? 'Add water' : 'Add food')) + '</h2>' +
-        '<div class="seg" role="group" aria-label="Type">' +
-          '<button type="button" class="' + (kind === 'food' ? 'on' : '') + '" data-action="sheetKind" data-kind="food">Food</button>' +
-          '<button type="button" class="' + (kind === 'water' ? 'on' : '') + '" data-action="sheetKind" data-kind="water">Water</button>' +
+        '<h2>' + (isEdit ? 'Edit item' : KINDS[kind].add) + '</h2>' +
+        '<div class="seg kinds" role="group" aria-label="Type">' +
+          KIND_ORDER.map((k) => '<button type="button" class="' + (kind === k ? 'on' : '') + '" data-action="sheetKind" data-kind="' + k + '">' + KINDS[k].many + '</button>').join('') +
         '</div>' +
         '<label class="field"><span>Name</span>' +
-          '<input name="name" type="text" required maxlength="40" autocomplete="off" enterkeyhint="next" placeholder="' + (kind === 'water' ? 'e.g. Drinking water' : 'e.g. Peas') + '" value="' + esc(s.name) + '" list="nameOptions">' +
+          '<input name="name" type="text" required maxlength="40" autocomplete="off" enterkeyhint="next" placeholder="' + KINDS[kind].placeholder + '" value="' + esc(s.name) + '" list="nameOptions">' +
           '<datalist id="nameOptions">' + names.map((n) => '<option value="' + esc(n) + '"></option>').join('') + '</datalist>' +
         '</label>' +
         '<div class="field-row">' +
@@ -730,9 +835,7 @@
             '<select name="unit">' + unitOptionsHTML(kind, s.unit) + '</select>' +
           '</label>' +
         '</div>' +
-        '<p class="hint">' + (kind === 'water'
-          ? 'Use fl oz or gallons so it counts toward your water total. 1 gallon = 128 fl oz.'
-          : 'Use oz, lb or quarts so it counts toward your food total. Count units like cans are tracked on the item but do not add to the lb total.') + '</p>' +
+        '<p class="hint">' + hint + '</p>' +
         '<div class="presets">' +
           '<span class="presets-label">Quick fill</span>' +
           '<div class="chips">' + presets.map((p, i) => '<button type="button" class="chip" data-action="preset" data-i="' + i + '">' + esc(p.label) + '</button>').join('') + '</div>' +
@@ -868,7 +971,7 @@
     const name = String(fd.get('name') || '').trim().replace(/\s+/g, ' ');
     const qty = Number(fd.get('qty'));
     const unit = String(fd.get('unit') || '');
-    const kind = s.kind === 'water' ? 'water' : 'food';
+    const kind = KINDS[s.kind] ? s.kind : 'food';
 
     if (!name) {
       toast('Enter a name for the item.');
@@ -959,16 +1062,16 @@
       case 'sheetKind': {
         captureSheetForm();
         if (!ui.sheet) return;
-        ui.sheet.kind = el.dataset.kind === 'water' ? 'water' : 'food';
+        ui.sheet.kind = KINDS[el.dataset.kind] ? el.dataset.kind : 'food';
         if (allowedUnits(ui.sheet.kind).indexOf(ui.sheet.unit) === -1) {
-          ui.sheet.unit = ui.sheet.kind === 'water' ? 'gallon' : 'oz';
+          ui.sheet.unit = KINDS[ui.sheet.kind].unit;
         }
         renderSheet();
         return;
       }
       case 'preset': {
         if (!ui.sheet) return;
-        const arr = ui.sheet.kind === 'water' ? D.WATER_PRESETS : D.FOOD_PRESETS;
+        const arr = presetsFor(ui.sheet.kind);
         const p = arr[Number(el.dataset.i)];
         if (!p) return;
         const form = $('#itemForm');
@@ -980,22 +1083,27 @@
         ui.sheet.unit = p.unit;
         return;
       }
-      case 'openAdd':
-        openItemSheet({
-          kind: ui.foodFilter === 'water' ? 'water' : 'food',
-          name: '',
-          qty: 1,
-          unit: ui.foodFilter === 'water' ? 'gallon' : 'oz'
-        });
+      case 'openAdd': {
+        const k = KINDS[ui.foodFilter] ? ui.foodFilter : 'food';
+        openItemSheet({ kind: k, name: '', qty: 1, unit: KINDS[k].unit });
         return;
+      }
       case 'addSame':
         openItemSheet({
           kind: el.dataset.kind,
           name: el.dataset.name,
           qty: 1,
-          unit: el.dataset.kind === 'water' ? 'floz' : 'oz'
+          unit: el.dataset.kind === 'water' || el.dataset.kind === 'drink' ? 'floz' : 'oz'
         });
         return;
+      case 'exportData':
+        exportData();
+        return;
+      case 'importData': {
+        const inp = $('#importFile');
+        if (inp) { inp.value = ''; inp.click(); }
+        return;
+      }
       case 'dec': {
         const it = state.inventory.find((x) => x.id === el.dataset.id);
         if (!it) return;
@@ -1144,6 +1252,11 @@
 
   document.addEventListener('change', (e) => {
     const t = e.target;
+    if (t.id === 'importFile') {
+      handleImportFile(t.files && t.files[0]);
+      t.value = '';
+      return;
+    }
     if (t.dataset && t.dataset.action === 'faSet') {
       const st = state.lists[t.dataset.key];
       if (!st) return;
@@ -1158,6 +1271,93 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && ui.sheet) closeSheet();
   });
+
+  /* ---------------------------------------------------------- backup / restore */
+
+  function downloadFile(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function exportData() {
+    const payload = {
+      app: 'BePREPared',
+      format: 1,
+      exportedAt: new Date().toISOString(),
+      data: state
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const fileName = 'BePREPared-backup-' + stamp + '.json';
+    const blob = new Blob([json], { type: 'application/json' });
+    let file = null;
+    try { file = new File([blob], fileName, { type: 'application/json' }); } catch (e) { file = null; }
+    let canShare = false;
+    try { canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { canShare = false; }
+    if (canShare) {
+      navigator.share({ files: [file], title: 'BePREPared backup' })
+        .then(() => toast('Backup shared.'))
+        .catch((err) => {
+          if (err && err.name === 'AbortError') return;
+          downloadFile(blob, fileName);
+          toast('Backup saved: ' + fileName);
+        });
+      return;
+    }
+    downloadFile(blob, fileName);
+    toast('Backup saved: ' + fileName);
+  }
+
+  function countChecklistMarks(s) {
+    let n = 0;
+    Object.keys(s.lists).forEach((k) => {
+      const c = s.lists[k].checks || {};
+      Object.keys(c).forEach((id) => { if (c[id]) n++; });
+    });
+    return n;
+  }
+
+  function handleImportFile(file) {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { toast('That file is too big to be a BePREPared backup.'); return; }
+    const reader = new FileReader();
+    reader.onerror = () => toast('Could not read the file.');
+    reader.onload = () => {
+      let parsed = null;
+      try { parsed = JSON.parse(String(reader.result)); } catch (e) { parsed = null; }
+      const raw = parsed && typeof parsed === 'object' && parsed.app === 'BePREPared' && parsed.data && typeof parsed.data === 'object'
+        ? parsed.data
+        : parsed;
+      const looksLikeBackup = raw && typeof raw === 'object' && !Array.isArray(raw) &&
+        (Array.isArray(raw.inventory) || Array.isArray(raw.family) || (raw.lists && typeof raw.lists === 'object'));
+      if (!looksLikeBackup) { toast('That file is not a BePREPared backup.'); return; }
+      const res = sanitizeState(raw);
+      const s = res.state;
+      const msg = 'Import this backup?\n\n' +
+        'Family: ' + s.family.length + ' ' + (s.family.length === 1 ? 'person' : 'people') + '\n' +
+        'Supplies: ' + s.inventory.length + ' ' + (s.inventory.length === 1 ? 'item' : 'items') + '\n' +
+        'Checklist marks: ' + countChecklistMarks(s) + '\n\n' +
+        'The data now on this phone will be replaced.' +
+        (parsed && parsed.exportedAt ? '\nBackup date: ' + String(parsed.exportedAt).slice(0, 10) : '');
+      if (!window.confirm(msg)) { toast('Import cancelled. Nothing changed.'); return; }
+      state = s;
+      save();
+      ui.sheet = null;
+      renderSheet();
+      render();
+      toast('Backup loaded: ' + s.inventory.length + ' ' + (s.inventory.length === 1 ? 'item' : 'items') + ', ' +
+        s.family.length + ' ' + (s.family.length === 1 ? 'person' : 'people') + '.' +
+        (res.skipped ? ' ' + res.skipped + ' bad entries skipped.' : ''));
+    };
+    reader.readAsText(file);
+  }
 
   /* -------------------------------------------------------------------- init */
 

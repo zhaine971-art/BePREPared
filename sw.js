@@ -1,5 +1,5 @@
 /* BePREPared service worker: works offline after the first visit. */
-const CACHE = 'beprepared-v2';
+const CACHE = 'beprepared-v3';
 const ASSETS = [
   './',
   './index.html',
