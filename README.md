@@ -8,7 +8,8 @@ It is a small offline-capable web app (PWA). There is no build step and no serve
 
 ## Features
 
-- **Supplies (water and food)** – enter what you have on hand with an amount and a unit (oz, lb, fl oz, quarts, gallons, cups, liters, cans, boxes and more).
+- **Supplies (water, drinks, food and other)** – enter what you have on hand with an amount and a unit (oz, lb, fl oz, quarts, gallons, cups, liters, cans, boxes and more). **Drinks** (juice, coffee, tea, sports drinks) and **Other** (herbs, spices, dry mixes, condiments) have their own totals. They do not count toward the water or food goals.
+- **Backup** – **Export data** on the Home tab saves your family, supplies and checklists to a file. **Import data** loads that file back on this phone or a new phone. Import replaces the data on the phone.
 - **Like items add together** – a 15 oz can of peas and a quart jar of canned peas go into one "Peas" group with a combined total, and the group still shows every entry below the total.
 - **Edit and take out** – use − to take one out, or the pencil to change the exact amount. When an entry reaches 0 it is marked **Needs replenish**, the app shows a replenish list and a dot on the Supplies tab. Tap **Restock** to put it back.
 - **Base needs for 3 days, 1 week, 2 weeks, 30 days, 60 days, 90 days and 6 months** – compares each time frame with what you have and shows how much water and food you still need.
@@ -49,7 +50,7 @@ These figures follow common FEMA Ready.gov and American Red Cross guidance (at l
 3. **Android (Chrome):** tap the menu (⋮), then **Install app** or **Add to Home screen**.
 4. Open BePREPared from the home screen icon. It works without internet after the first visit.
 
-Your entries are saved in the phone's browser storage. Clearing the browser data for the site removes them.
+Your entries are saved in the phone's browser storage. Clearing the browser data for the site removes them. Use **Export data** on the Home tab to keep a backup file.
 
 ## Run locally
 
